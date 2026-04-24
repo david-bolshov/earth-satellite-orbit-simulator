@@ -6,15 +6,14 @@ G       = 6.674e-11     # gravitational constant (N·m²/kg²)
 M       = 5.972e24      # mass of Earth (kg)
 R_earth = 6.371e6       # radius of Earth (m)
 
-# ── Arrow visibility toggles ────────────────────────────────────────────────
-SHOW_VEL_ARROW = True   # set False to hide velocity arrow
-SHOW_ACC_ARROW = True   # set False to hide acceleration arrow
+# ── Display toggles ─────────────────────────────────────────────────────────
+SHOW_VEL_ARROW    = True    # green arrow: velocity direction and magnitude
+SHOW_ACC_ARROW    = True    # red arrow:   acceleration direction and magnitude
+SHOW_ENERGY_GRAPH = True    # live KE / PE / total energy plot
 
 # ── Arrow scale factors (visual only, no effect on physics) ─────────────────
-# Each factor stretches the arrow so it is roughly R_earth long at
-# typical orbital values. Change these if arrows look too big or small.
-VEL_SCALE = 1000        # m/s  → meters  (8000 m/s × 1000 = 8e6 m ≈ 1.3 R_earth)
-ACC_SCALE = 5e5         # m/s² → meters  (8 m/s² × 5e5  = 4e6 m ≈ 0.6 R_earth)
+VEL_SCALE = 1000            # m/s  → meters  (8000 m/s × 1000 ≈ 1.3 R_earth)
+ACC_SCALE = 5e5             # m/s² → meters  (8 m/s² × 5e5  ≈ 0.6 R_earth)
 
 
 # ── Physics functions ───────────────────────────────────────────────────────
@@ -28,9 +27,8 @@ def gravitational_acceleration(pos):
 def euler_cromer(pos, vel, acc, dt):
     """Advance one timestep using Euler-Cromer integration.
 
-    Velocity is updated first (using current acceleration), then position
-    is updated using the new velocity. This order makes the method
-    symplectic — it conserves energy on average over a full orbit.
+    Velocity updated first, then position uses the new velocity.
+    This order (symplectic) conserves energy on average over a full orbit.
     """
     new_vel = vel + acc * dt
     new_pos = pos + new_vel * dt
@@ -61,6 +59,7 @@ def setup_scene():
         title      = 'Earth-Satellite Orbit Simulator',
         width      = 900,
         height     = 600,
+        align      = 'left',
         background = color.black
     )
     sphere(
@@ -71,7 +70,7 @@ def setup_scene():
 
 
 def create_satellite(initial_pos):
-    """Create the satellite sphere at initial_pos. Return the sphere object."""
+    """Create the satellite sphere. Return the sphere object."""
     return sphere(
         pos         = to_vec(initial_pos),
         radius      = R_earth * 0.05,
@@ -81,14 +80,10 @@ def create_satellite(initial_pos):
     )
 
 
-# ── Arrow creation ──────────────────────────────────────────────────────────
+# ── Arrow creation and update ───────────────────────────────────────────────
 
 def create_arrows(initial_pos, initial_vel, initial_acc):
-    """Create velocity and acceleration arrow objects. Return (vel_arrow, acc_arrow).
-
-    axis sets both direction and length of a VPython arrow.
-    We scale the physics vectors so the arrows are visually readable.
-    """
+    """Create velocity (green) and acceleration (red) arrows. Return both."""
     vel_arrow = arrow(
         pos        = to_vec(initial_pos),
         axis       = to_vec(initial_vel * VEL_SCALE),
@@ -106,43 +101,70 @@ def create_arrows(initial_pos, initial_vel, initial_acc):
     return vel_arrow, acc_arrow
 
 
-# ── Arrow update ────────────────────────────────────────────────────────────
-
 def update_arrows(vel_arrow, acc_arrow, pos, vel, acc):
-    """Move and redraw both arrows to match the satellite's current state.
-
-    Every timestep:
-    - pos  → tail of both arrows moves with the satellite
-    - vel  → green arrow points in the direction of travel, length ∝ speed
-    - acc  → red arrow points toward Earth, length ∝ gravitational strength
-    """
+    """Move and redraw both arrows to the satellite's current state."""
     vel_arrow.pos  = to_vec(pos)
     vel_arrow.axis = to_vec(vel * VEL_SCALE)
-
     acc_arrow.pos  = to_vec(pos)
     acc_arrow.axis = to_vec(acc * ACC_SCALE)
 
 
+# ── Energy graph setup and update ───────────────────────────────────────────
+
+def setup_energy_graph():
+    """Create a live energy graph. Return the three curve objects.
+
+    gcurve is a VPython object that accumulates (x, y) points and draws
+    them as a line. Each call to .plot(x, y) appends one point.
+    """
+    g = graph(
+        title  = 'Specific Orbital Energy vs Time',
+        xtitle = 'Simulated time (hours)',
+        ytitle = 'Energy (MJ/kg)',
+        width  = 600,
+        height = 300,
+        align  = 'right'
+    )
+    ke_curve = gcurve(graph=g, color=color.orange, label='KE')
+    pe_curve = gcurve(graph=g, color=color.blue,   label='PE')
+    e_curve  = gcurve(graph=g, color=color.white,  label='Total E')
+    return ke_curve, pe_curve, e_curve
+
+
+def update_energy_graph(ke_curve, pe_curve, e_curve, t, pos, vel):
+    """Append one point to each energy curve at simulated time t (seconds)."""
+    KE, PE, E = specific_energy(pos, vel)
+    t_hours   = t / 3600
+    ke_curve.plot(t_hours, KE / 1e6)
+    pe_curve.plot(t_hours, PE / 1e6)
+    e_curve.plot(t_hours,  E  / 1e6)
+
+
 # ── Diagnostics ─────────────────────────────────────────────────────────────
 
-def log_state(step, pos, vel):
-    """Print one line of orbital diagnostics to the console."""
+def log_state(t, pos, vel, E0):
+    """Print one diagnostic line including energy drift from initial value.
+
+    drift shows how far the integrator has strayed from true conservation.
+    A small bounded drift is normal for Euler-Cromer.
+    A growing drift means dt is too large.
+    """
     r         = np.linalg.norm(pos)
     v         = np.linalg.norm(vel)
-    KE, PE, E = specific_energy(pos, vel)
-    print(f"step={step:6d}  r={r/1e6:.3f} Mm  v={v:.1f} m/s  "
-          f"KE={KE/1e6:.3f}  PE={PE/1e6:.3f}  E={E/1e6:.3f} MJ/kg")
+    _, _, E   = specific_energy(pos, vel)
+    drift_pct = abs(E - E0) / abs(E0) * 100
+    print(f"t={t/3600:6.2f}h  r={r/1e6:.3f} Mm  v={v:.1f} m/s  "
+          f"E={E/1e6:.4f} MJ/kg  drift={drift_pct:.4f}%")
 
 
 # ── Initial conditions ──────────────────────────────────────────────────────
 # Circular speed at this radius: sqrt(G*M/r) ≈ 7673 m/s
-# v > v_circular at perigee → elliptical orbit.
-# Try 7673 for a circle, or 9500+ to approach escape velocity.
+# v > v_circular → elliptical orbit. Try 7673 for circle, 9500+ for escape.
 pos = np.array([6.771e6, 0.0, 0.0])   # perigee on the x-axis (m)
 vel = np.array([0.0, 8500.0, 0.0])    # faster than circular speed → ellipse (m/s)
 
 # ── Simulation parameters ───────────────────────────────────────────────────
-dt   = 30    # timestep (seconds)
+dt   = 30    # timestep (seconds) — try 5 or 60 to compare energy drift
 step = 0
 
 # ── Build the scene ─────────────────────────────────────────────────────────
@@ -150,6 +172,12 @@ setup_scene()
 satellite            = create_satellite(pos)
 acc                  = gravitational_acceleration(pos)
 vel_arrow, acc_arrow = create_arrows(pos, vel, acc)
+
+# Record initial energy as the reference — drift is measured against this.
+_, _, E0 = specific_energy(pos, vel)
+
+if SHOW_ENERGY_GRAPH:
+    ke_curve, pe_curve, e_curve = setup_energy_graph()
 
 # ── Main simulation loop ────────────────────────────────────────────────────
 while True:
@@ -162,5 +190,10 @@ while True:
     update_arrows(vel_arrow, acc_arrow, pos, vel, acc)
 
     step += 1
+    t = step * dt                           # simulated time in seconds
+
+    if SHOW_ENERGY_GRAPH and step % 10 == 0:
+        update_energy_graph(ke_curve, pe_curve, e_curve, t, pos, vel)
+
     if step % 100 == 0:
-        log_state(step, pos, vel)
+        log_state(t, pos, vel, E0)
