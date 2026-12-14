@@ -1,4 +1,4 @@
-from vpython import *
+from vpython import arrow, canvas, color, gcurve, graph, rate, sphere, textures, vector
 import numpy as np
 
 # ── Physical constants ──────────────────────────────────────────────────────
@@ -28,7 +28,6 @@ def euler_cromer(pos, vel, acc, dt):
     """Advance one timestep using Euler-Cromer integration.
 
     Velocity updated first, then position uses the new velocity.
-    This order (symplectic) conserves energy on average over a full orbit.
     This method is symplectic; it does not conserve energy exactly.
     """
     new_vel = vel + acc * dt
