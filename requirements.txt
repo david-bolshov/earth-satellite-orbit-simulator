@@ -1,0 +1,3 @@
+vpython
+setuptools<81
+numpy

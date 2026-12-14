@@ -29,6 +29,7 @@ def euler_cromer(pos, vel, acc, dt):
 
     Velocity updated first, then position uses the new velocity.
     This order (symplectic) conserves energy on average over a full orbit.
+    This method is symplectic; it does not conserve energy exactly.
     """
     new_vel = vel + acc * dt
     new_pos = pos + new_vel * dt
@@ -146,20 +147,21 @@ def log_state(t, pos, vel, E0):
     """Print one diagnostic line including energy drift from initial value.
 
     drift shows how far the integrator has strayed from true conservation.
-    A small bounded drift is normal for Euler-Cromer.
-    A growing drift means dt is too large.
+    Energy error can oscillate over an orbit; large errors can indicate
+    that a smaller time step is needed.
     """
     r         = np.linalg.norm(pos)
     v         = np.linalg.norm(vel)
     _, _, E   = specific_energy(pos, vel)
-    drift_pct = abs(E - E0) / abs(E0) * 100
+    drift_pct = abs(E - E0) / abs(E0) * 100 if E0 != 0 else float("nan")
     print(f"t={t/3600:6.2f}h  r={r/1e6:.3f} Mm  v={v:.1f} m/s  "
           f"E={E/1e6:.4f} MJ/kg  drift={drift_pct:.4f}%")
 
 
 # ── Initial conditions ──────────────────────────────────────────────────────
-# Circular speed at this radius: sqrt(G*M/r) ≈ 7673 m/s
-# v > v_circular → elliptical orbit. Try 7673 for circle, 9500+ for escape.
+# Circular speed at this radius: sqrt(G*M/r) ≈ 7672 m/s.
+# Escape speed: sqrt(2*G*M/r) ≈ 10850 m/s.
+# Tangential speeds between these values produce bound elliptical orbits.
 pos = np.array([6.771e6, 0.0, 0.0])   # perigee on the x-axis (m)
 vel = np.array([0.0, 8500.0, 0.0])    # faster than circular speed → ellipse (m/s)
 
@@ -185,6 +187,7 @@ while True:
 
     acc      = gravitational_acceleration(pos)
     pos, vel = euler_cromer(pos, vel, acc, dt)
+    acc = gravitational_acceleration(pos)
 
     satellite.pos = to_vec(pos)
     update_arrows(vel_arrow, acc_arrow, pos, vel, acc)
